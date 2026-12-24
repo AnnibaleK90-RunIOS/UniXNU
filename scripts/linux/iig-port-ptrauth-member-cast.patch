@@ -1,5 +1,5 @@
 --- a/iig.cpp	2026-12-24 18:05:57.032622833 +0800
-+++ b/iig.cpp	2026-12-24 18:48:35.125282604 +0800
++++ b/iig.cpp	2026-12-24 18:59:44.537835020 +0800
 @@ -4079,7 +4079,7 @@
      bool include_target_action_class)
  {
@@ -18,17 +18,28 @@
  			out << klass.name << "::" << method->name
  			    << "_Invoke(const IORPC _rpc,\n";
  			out << "        OSMetaClassBase * target,\n";
-@@ -4769,6 +4769,14 @@
+@@ -4769,6 +4769,25 @@
  	out << "\n"
  	    << "#if __has_builtin(__builtin_load_member_function_pointer)\n"
  	    << "#define SimpleMemberFunctionCast(cfnty, self, func) (cfnty)__builtin_load_member_function_pointer(self, func)\n"
 +	    << "#elif __has_feature(ptrauth_member_function_pointer_type_discrimination)\n"
 +	    << "#define SimpleMemberFunctionCast(cfnty, self, func) ({ \\\n"
 +	    << "    union { __typeof__(func) __m; struct { void *__fn; long __adj; } __p; } __u; \\\n"
-+	    << "    __u.__m = (func); (void)__u.__p.__adj; \\\n"
-+	    << "    (cfnty)__builtin_ptrauth_auth_and_resign(__u.__p.__fn, 0, \\\n"
-+	    << "        __builtin_ptrauth_type_discriminator(__typeof__(func)), 0, \\\n"
-+	    << "        __builtin_ptrauth_type_discriminator(cfnty)); \\\n"
++	    << "    union { unsigned long __raw; cfnty __fn; } __r; \\\n"
++	    << "    __u.__m = (func); \\\n"
++	    << "    unsigned long __p = (unsigned long)__u.__p.__fn; \\\n"
++	    << "    unsigned long __old = __builtin_ptrauth_type_discriminator(__typeof__(func)); \\\n"
++	    << "    unsigned long __new = __builtin_ptrauth_type_discriminator(cfnty); \\\n"
++	    << "    __asm__ __volatile__( \\\n"
++	    << "        \"mov x16, %0\\n\\t\" \\\n"
++	    << "        \"mov x17, %1\\n\\t\" \\\n"
++	    << "        \"autia x16, x17\\n\\t\" \\\n"
++	    << "        \"mov x17, %2\\n\\t\" \\\n"
++	    << "        \"pacia x16, x17\\n\\t\" \\\n"
++	    << "        \"mov %0, x16\\n\\t\" \\\n"
++	    << "        : \"+r\"(__p) : \"r\"(__old), \"r\"(__new) : \"x16\", \"x17\"); \\\n"
++	    << "    __r.__raw = __p; \\\n"
++	    << "    __r.__fn; \\\n"
 +	    << "})\n"
  	    << "#else\n"
  	    << "#define SimpleMemberFunctionCast(cfnty, self, func) ({ union { typeof(func) memfun; cfnty cfun; } pair; pair.memfun = func; pair.cfun; })\n"
