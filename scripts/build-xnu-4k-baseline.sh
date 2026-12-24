@@ -189,12 +189,14 @@ if [ -d "$CRYPTO_OBJECT_DIR" ]; then
   fi
   printf '%s\n' "$CRYPTO_BOOTSTRAP_MODE" > "$CRYPTO_OBJECT_DIR/.crypto-bootstrap-mode"
 fi
-if [ "$CRYPTO_BOOTSTRAP_MODE" = prelinked ]; then
+if [ "$CRYPTO_BOOTSTRAP_MODE" = prelinked ] || [ "$BOOTSTRAP" = 1 ]; then
   # The original component must initialize through real OSKext startup.
-  # Only this source-provider entry is omitted; no POST or missing-provider
-  # failure is suppressed, and no replacement crypto callbacks are supplied.
+  # The first pass (XNU_BOOTSTRAP=1) links before the archive builders have
+  # produced corecrypto, so its prng_random.o omits the source-provider entry.
   EXTRA_MAKE_ARGS+=("prng_random.o_CFLAGS_ADD=-UXNU_SOURCE_CORECRYPTO14")
 else
+  # The real pass must compile the source-provider entry with the archive present.
+  rm -f "$CRYPTO_OBJECT_DIR/prng_random.o"
   EXTRA_MAKE_ARGS+=("prng_random.o_CFLAGS_ADD=")
 fi
 if [ "${XNU_NATIVE_AES:-0}" = 1 ]; then
