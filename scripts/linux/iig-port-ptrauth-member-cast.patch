@@ -1,5 +1,23 @@
 --- a/iig.cpp	2026-12-24 18:05:57.032622833 +0800
-+++ b/iig.cpp	2026-12-24 18:33:10.545317356 +0800
++++ b/iig.cpp	2026-12-24 18:48:35.125282604 +0800
+@@ -4079,7 +4079,7 @@
+     bool include_target_action_class)
+ {
+ 	std::string prefix = rpc_prefix_for_method(klass, method);
+-	out << "kern_return_t\n";
++	out << "__attribute__((noinline)) kern_return_t\n";
+ 	out << klass.name << "::" << method.name << "_Invoke(const IORPC _rpc,\n";
+ 	if (!method.is_static) {
+ 		out << "        OSMetaClassBase * target,\n";
+@@ -4381,7 +4381,7 @@
+ 		bool action_target = !method->is_static &&
+ 		    method_has_osaction_target_param(classes, *method);
+ 		if (action_target) {
+-			out << "kern_return_t\n";
++			out << "__attribute__((noinline)) kern_return_t\n";
+ 			out << klass.name << "::" << method->name
+ 			    << "_Invoke(const IORPC _rpc,\n";
+ 			out << "        OSMetaClassBase * target,\n";
 @@ -4769,6 +4769,14 @@
  	out << "\n"
  	    << "#if __has_builtin(__builtin_load_member_function_pointer)\n"
