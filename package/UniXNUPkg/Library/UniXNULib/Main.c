@@ -120,7 +120,7 @@ UniXNURun (
     (UINT32)Stats.AcpiInstalled
     );
 
-  Countdown = TRUE;
+  Countdown = !UniXNUUsbCrashPending ();
   for ( ; ;) {
     Index  = UniXNUMenuRun (&Ui, &Config, Countdown);
     Entry  = &Config.Entries[Index];

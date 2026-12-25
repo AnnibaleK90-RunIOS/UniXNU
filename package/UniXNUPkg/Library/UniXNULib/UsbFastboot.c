@@ -51,7 +51,7 @@ static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c,
 
 static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
-static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset;
+static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset, mCrashPending;
 static UINT8 mReply[4096];
 static UINTN mReplyLen;
 static struct { UINTN Off, Len; } mSeg[96];
@@ -311,7 +311,39 @@ UniXNUUsbPoll (
   }
 }
 
-VOID
+static VOID
+UniXNUUsbReadCrashRing (VOID)
+{
+  typedef struct {
+    volatile UINT32 Magic, Version, Flags, WritePos;
+    volatile UINT64 Total, PanicCaller, Reserved;
+  } CRASH_HDR;
+  CRASH_HDR *h = (CRASH_HDR *)(UINTN)0xFF000000ULL;
+  UINTN cap = 0x40000U - 64U;
+  if (h->Magic != 0x554E5843U) return;
+  if (h->Flags & 1U) {
+    UINT64 total = h->Total;
+    UINTN count = total > 12000 ? 12000 : (UINTN)total;
+    UINT64 first = total - count;
+    CHAR8 line[64];
+    UINTN n = AsciiSPrint (line, sizeof (line), "---- kernel crash log (%u bytes) ----\n", (UINT32)count);
+    UniXNUUsbLogAppend (line, n);
+    for (UINTN i = 0; i < count; i += 256) {
+      UINTN chunk = count - i > 256 ? 256 : count - i;
+      CHAR8 buf[256];
+      for (UINTN j = 0; j < chunk; j++) {
+        UINT64 p = (first + i + j) % cap;
+        buf[j] = ((CONST CHAR8 *)h)[64 + p];
+      }
+      UniXNUUsbLogAppend (buf, chunk);
+    }
+    UniXNUUsbLogAppend ("\n---- end kernel crash log ----\n", 32);
+    mCrashPending = TRUE;
+  }
+  h->Magic = 0;
+}
+
+static VOID
 UniXNUUsbStart (
   VOID
   )
@@ -349,6 +381,13 @@ UniXNUUsbStart (
   /* Give the host time to SET_CONFIGURATION before the first OUT is submitted;
    * the USB device protocol does not always deliver an initial state event. */
   gBS->Stall (1000000);
+  UniXNUUsbReadCrashRing ();
   mReady = TRUE;
   UniXNULog ("usb: UEFI fastboot/log server started");
+}
+
+BOOLEAN
+UniXNUUsbCrashPending (VOID)
+{
+  return mCrashPending;
 }

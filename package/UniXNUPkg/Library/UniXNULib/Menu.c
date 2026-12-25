@@ -118,6 +118,9 @@ UniXNUMenuRun (
     RemainingMs = Config->Timeout * 1000;
   }
 
+  if (UniXNUUsbCrashPending ()) {
+    RemainingMs = -1;
+  }
   RotateMs = Config->RotateSeconds * 1000;
   if (!HasInput && (RotateMs == 0)) {
     RotateMs = DEFAULT_ROTATE_SEC * 1000;

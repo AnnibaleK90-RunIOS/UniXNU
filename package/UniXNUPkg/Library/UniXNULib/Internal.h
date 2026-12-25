@@ -55,6 +55,7 @@ UniXNULog (
   );
 
 VOID UniXNUUsbStart (VOID);
+BOOLEAN UniXNUUsbCrashPending (VOID);
 VOID UniXNUUsbPoll (VOID);
 VOID UniXNUUsbLogAppend (IN CONST CHAR8 *Data, IN UINTN Size);
 
