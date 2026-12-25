@@ -54,6 +54,10 @@ UniXNULog (
   ...
   );
 
+VOID UniXNUUsbStart (VOID);
+VOID UniXNUUsbPoll (VOID);
+VOID UniXNUUsbLogAppend (IN CONST CHAR8 *Data, IN UINTN Size);
+
 // ---------------------------------------------------------------------------
 // TOML subset (Toml.c)
 // ---------------------------------------------------------------------------

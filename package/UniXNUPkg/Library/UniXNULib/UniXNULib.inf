@@ -29,6 +29,7 @@
   Ui.c
   UiOcLike.c
   Volume.c
+  UsbFastboot.c
 
 [Packages]
   MdePkg/MdePkg.dec

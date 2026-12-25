@@ -1,0 +1,244 @@
+/** @file
+  UEFI-owned USB fastboot/log channel (QCOM EFI_USB_DEVICE_PROTOCOL).
+  The USB controller stays with UEFI; XNU only writes into the log ring.
+**/
+#include "Internal.h"
+
+#define USB_EP_OUT 0x01
+#define USB_EP_IN  0x81
+
+typedef struct {
+  UINT64 Revision;
+  VOID *Start;
+  EFI_STATUS (*Send)(UINT8 Endpoint, UINT64 Size, VOID *Buffer);
+  EFI_STATUS (EFIAPI *HandleEvent)(UINT32 *Event, UINT64 *Size, VOID *Data);
+  EFI_STATUS (EFIAPI *AllocateTransferBuffer)(UINT64 Size, VOID **Buffer);
+  EFI_STATUS (EFIAPI *FreeTransferBuffer)(VOID *Buffer);
+  EFI_STATUS (*Stop)(VOID);
+  EFI_STATUS (*AbortXfer)(UINT8 Endpoint);
+  EFI_STATUS (EFIAPI *SetEndpointStallState)(UINT8 Endpoint, UINT8 State);
+  EFI_STATUS (*StartEx)(VOID *Set);
+} QCOM_USB_PROTOCOL;
+
+typedef struct {
+  UINT32 Status;
+  UINT8 EndpointIndex;
+  UINT64 BytesCompleted;
+  VOID *DataBuffer;
+} QCOM_USB_XFER;
+
+typedef union {
+  UINT32 DeviceState;
+  QCOM_USB_XFER Transfer;
+  UINT64 Raw[8];
+} QCOM_USB_EVENT_DATA;
+
+typedef struct {
+  const VOID *DeviceDescriptor;
+  const VOID **Descriptors;
+  const VOID *SSDeviceDescriptor;
+  const VOID **SSDescriptors;
+  const VOID *DeviceQualifier;
+  const VOID *Bos;
+  UINT8 StringCount;
+  const VOID **Strings;
+} QCOM_USB_DESC_SET;
+
+static VOID EFIAPI UsbDummyNotify (EFI_EVENT Event, VOID *Context) { (void)Event; (void)Context; }
+
+static EFI_GUID mUsbGuid = { 0xd9d9ce48, 0x44b8, 0x4f49, { 0x8e, 0x3e, 0x2a, 0x3b, 0x92, 0x7d, 0xc6, 0xc1 } };
+static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c, 0x9e, 0x5b, 0x53, 0x0d, 0x36 } };
+
+static QCOM_USB_PROTOCOL *mUsb;
+static UINT8 *mRx, *mTx;
+static BOOLEAN mOutPending, mInPending, mReady;
+static UINT8 mReply[4096];
+static UINTN mReplyLen, mReplyOff;
+static CHAR8 mLog[16384];
+static UINTN mLogLen;
+
+static const UINT8 mDevDesc[18] = { 18, 1, 0x10, 0x02, 0, 0, 0, 64, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
+static const UINT8 mCfgDesc[32] = {
+  9, 2, 32, 0, 1, 1, 0, 0x80, 0x32,
+  9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 4,
+  7, 5, USB_EP_IN, 2, 0x00, 0x00, 0,
+  7, 5, USB_EP_OUT, 2, 0x00, 0x00, 0,
+};
+static const UINT8 mStr0[4] = { 4, 3, 0x09, 0x04 };
+static const UINT8 mStrMfr[10] = { 10, 3, 'U',0,'n',0,'i',0 };
+static const UINT8 mStrProd[24] = { 24, 3, 'U',0,'n',0,'i',0,'X',0,'N',0,'U',0,' ',0,'U',0,'S',0,'B',0 };
+static const UINT8 mStrSer[22] = { 22, 3, 'K',0,'9',0,'0',0,'U',0,'E',0,'F',0,'I',0,'0',0,'1',0 };
+static const UINT8 mStrIface[18] = { 18, 3, 'f',0,'a',0,'s',0,'t',0,'b',0,'o',0,'o',0,'t',0 };
+
+VOID
+UniXNUUsbLogAppend (
+  IN CONST CHAR8  *Data,
+  IN UINTN        Size
+  )
+{
+  if (Size > sizeof (mLog)) {
+    Data += Size - sizeof (mLog);
+    Size = sizeof (mLog);
+  }
+  if (Size == 0) return;
+  if (mLogLen + Size > sizeof (mLog)) {
+    UINTN drop = mLogLen + Size - sizeof (mLog);
+    if (drop >= mLogLen) mLogLen = 0;
+    else { CopyMem (mLog, mLog + drop, mLogLen - drop); mLogLen -= drop; }
+  }
+  CopyMem (mLog + mLogLen, Data, Size);
+  mLogLen += Size;
+}
+
+static void
+UsbReplyReset (VOID)
+{
+  mReplyLen = 0;
+  mReplyOff = 0;
+}
+
+static void
+UsbReplyText (
+  IN CONST CHAR8  *Text
+  )
+{
+  UINTN n = AsciiStrLen (Text);
+  if (mReplyLen + n > sizeof (mReply)) n = sizeof (mReply) - mReplyLen;
+  CopyMem (mReply + mReplyLen, Text, n);
+  mReplyLen += n;
+}
+
+static void
+UsbReplyData (
+  IN CONST CHAR8  *Text,
+  IN UINTN        Len
+  )
+{
+  if (mReplyLen + Len > sizeof (mReply)) Len = sizeof (mReply) - mReplyLen;
+  CopyMem (mReply + mReplyLen, Text, Len);
+  mReplyLen += Len;
+}
+
+static VOID
+UsbHandleCommand (
+  IN UINT8  *Buf,
+  IN UINTN  Len
+  )
+{
+  CHAR8 Cmd[96];
+  if (Len >= sizeof (Cmd)) Len = sizeof (Cmd) - 1;
+  CopyMem (Cmd, Buf, Len);
+  Cmd[Len] = 0;
+
+  UsbReplyReset ();
+  if (AsciiStrnCmp (Cmd, "oem log", 7) == 0) {
+    CHAR8 Hdr[16];
+    UINTN Off = 0;
+    while (Off < mLogLen) {
+      UINTN Chunk = mLogLen - Off;
+      if (Chunk > 200) {
+        Chunk = 200;
+        while (Chunk > 0 && mLog[Off + Chunk - 1] != '\n') Chunk--;
+        if (Chunk == 0) Chunk = 200;
+      }
+      AsciiSPrint (Hdr, sizeof (Hdr), "INFO%08x", (UINT32)Chunk);
+      UsbReplyData (Hdr, 12);
+      UsbReplyData (mLog + Off, Chunk);
+      Off += Chunk;
+    }
+    UsbReplyText ("OKAY");
+  } else if (AsciiStrnCmp (Cmd, "getvar:", 7) == 0) {
+    const CHAR8 *Var = Cmd + 7;
+    if (AsciiStrCmp (Var, "version-bootloader") == 0) UsbReplyText ("OKAYUniXNU");
+    else if (AsciiStrCmp (Var, "product") == 0) UsbReplyText ("OKAYannibale");
+    else if (AsciiStrCmp (Var, "serialno") == 0) UsbReplyText ("OKAY35a6698b");
+    else if (AsciiStrCmp (Var, "version-baseband") == 0) UsbReplyText ("OKAY");
+    else UsbReplyText ("OKAY");
+  } else if (AsciiStrCmp (Cmd, "reboot-bootloader") == 0 || AsciiStrCmp (Cmd, "reboot-fastboot") == 0) {
+    UsbReplyText ("OKAY");
+    /* Reset after the reply is sent; the board backend can add the SPMI reason later. */
+    gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+  } else if (AsciiStrnCmp (Cmd, "download:", 9) == 0) {
+    UsbReplyText ("FAILdownload not supported in UEFI server");
+  } else {
+    UsbReplyText ("FAILunknown command");
+  }
+}
+
+static VOID
+UsbDrainEvents (
+  VOID
+  )
+{
+  for (UINTN i = 0; i < 32; i++) {
+    UINT32 Event = 0;
+    UINT64 Size = 0;
+    QCOM_USB_EVENT_DATA Data;
+    ZeroMem (&Data, sizeof (Data));
+    if (EFI_ERROR (mUsb->HandleEvent (&Event, &Size, &Data))) break;
+    if (Event == 0) break;
+    if (Event == 2) { /* transfer notification */
+      if (Data.Transfer.EndpointIndex == USB_EP_IN) {
+        if (mInPending) mInPending = FALSE;
+      } else if (Data.Transfer.EndpointIndex == USB_EP_OUT) {
+        if (!mOutPending) continue;
+        mOutPending = FALSE;
+        if (Data.Transfer.Status == 1 /* CompleteOK */ && Data.Transfer.BytesCompleted > 0) {
+          UsbHandleCommand (mRx, (UINTN)Data.Transfer.BytesCompleted);
+        }
+      }
+    } else if (Event == 1) { /* device state */
+      if (Data.DeviceState == 1) { mOutPending = FALSE; mInPending = FALSE; }
+    }
+  }
+}
+
+VOID
+UniXNUUsbPoll (
+  VOID
+  )
+{
+  if (!mReady) return;
+  UsbDrainEvents ();
+  if (!mInPending && mReplyOff < mReplyLen) {
+    UINTN Chunk = mReplyLen - mReplyOff;
+    if (Chunk > 4096) Chunk = 4096;
+    CopyMem (mTx, mReply + mReplyOff, Chunk);
+    if (!EFI_ERROR (mUsb->Send (USB_EP_IN, Chunk, mTx))) {
+      mInPending = TRUE;
+      mReplyOff += Chunk;
+    }
+  }
+  if (!mInPending && mReplyOff >= mReplyLen && !mOutPending) {
+    if (!EFI_ERROR (mUsb->Send (USB_EP_OUT, 64, mRx))) mOutPending = TRUE;
+  }
+}
+
+VOID
+UniXNUUsbStart (
+  VOID
+  )
+{
+  EFI_EVENT InitEvent;
+  QCOM_USB_DESC_SET Set;
+  const VOID *Cfg = mCfgDesc;
+  static const VOID *Strings[5] = { mStr0, mStrMfr, mStrProd, mStrSer, mStrIface };
+  if (mReady) return;
+  if (EFI_ERROR (gBS->LocateProtocol (&mUsbGuid, NULL, (VOID **)&mUsb))) { mUsb = NULL; return; }
+  if (!EFI_ERROR (gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, UsbDummyNotify, NULL, &mUsbInitGuid, &InitEvent))) {
+    gBS->SignalEvent (InitEvent);
+    gBS->CloseEvent (InitEvent);
+  }
+  ZeroMem (&Set, sizeof (Set));
+  Set.DeviceDescriptor = mDevDesc;
+  Set.Descriptors = &Cfg;
+  Set.SSDeviceDescriptor = mDevDesc;
+  Set.SSDescriptors = &Cfg;
+  Set.StringCount = 5;
+  Set.Strings = Strings;
+  if (EFI_ERROR (mUsb->StartEx (&Set))) return;
+  if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mRx))) return;
+  if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mTx))) return;
+  mReady = TRUE;
+  UniXNULog ("usb: UEFI fastboot/log server started");
+}

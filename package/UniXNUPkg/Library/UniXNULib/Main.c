@@ -38,6 +38,7 @@ UniXNULog (
   AsciiVSPrint (Line + Prefix, sizeof (Line) - Prefix - 2, Format, Args);
   VA_END (Args);
   AsciiStrCatS (Line, sizeof (Line), "\r\n");
+  UniXNUUsbLogAppend (Line, AsciiStrLen (Line));
 
   DEBUG ((PcdGet32 (PcdUniXNUDebugLevel), "%a", Line));
   if (mSerial != NULL) {
@@ -67,6 +68,7 @@ UniXNURun (
   //
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   UniXNULogInit ();
+  UniXNUUsbStart ();
   UniXNULog (
     "UniXNU %a starting as %a, firmware %s rev 0x%x",
     UNIXNU_VERSION_STRING,

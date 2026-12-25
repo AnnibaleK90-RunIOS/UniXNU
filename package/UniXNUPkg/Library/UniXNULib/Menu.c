@@ -185,6 +185,7 @@ UniXNUMenuRun (
 
     Previous = Selected;
     if (Signaled == 0) {
+      UniXNUUsbPoll ();
       if (RemainingMs > 0) {
         RemainingMs -= TICK_MS;
         if (RemainingMs <= 0) {
