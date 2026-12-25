@@ -158,17 +158,19 @@ UsbHandleCommand (
   if (AsciiStrnCmp (Cmd, "oem log", 7) == 0) {
     CHAR8 Hdr[64];
     UINTN Off = 0;
-    while (Off < mLogLen && mReplyLen + 64 + 256 < sizeof (mReply)) {
+    /* USB fastboot carries INFO text inline in the 64-byte status packet (up to 60
+     * characters per packet); there is no separate length/data stage. */
+    while (Off < mLogLen && mReplyLen + 64 < sizeof (mReply)) {
       UINTN Chunk = mLogLen - Off;
-      if (Chunk > 200) {
-        Chunk = 200;
+      if (Chunk > 60) {
+        Chunk = 60;
         while (Chunk > 0 && mLog[Off + Chunk - 1] != '\n') Chunk--;
-        if (Chunk == 0) Chunk = 200;
+        if (Chunk == 0) Chunk = 60;
       }
       ZeroMem (Hdr, sizeof (Hdr));
-      AsciiSPrint (Hdr, sizeof (Hdr), "INFO%08x", (UINT32)Chunk);
+      CopyMem (Hdr, "INFO", 4);
+      CopyMem (Hdr + 4, mLog + Off, Chunk);
       UsbReplyData (Hdr, 64);
-      UsbReplyData (mLog + Off, Chunk);
       Off += Chunk;
     }
     UsbReplyText ("OKAY");
