@@ -111,17 +111,19 @@ UsbReplyReset (VOID)
   mReplyOff = 0;
 }
 
+static void UsbReplyData (IN CONST CHAR8 *Text, IN UINTN Len);
+
 static void
 UsbReplyText (
   IN CONST CHAR8  *Text
   )
 {
-  UINTN n;
-  if (mReplyLen >= sizeof (mReply)) return;
-  n = AsciiStrLen (Text);
-  if (n > sizeof (mReply) - mReplyLen) n = sizeof (mReply) - mReplyLen;
-  CopyMem (mReply + mReplyLen, Text, n);
-  mReplyLen += n;
+  CHAR8 Header[64];
+  UINTN n = AsciiStrLen (Text);
+  if (n > sizeof (Header)) n = sizeof (Header);
+  ZeroMem (Header, sizeof (Header));
+  CopyMem (Header, Text, n);
+  UsbReplyData (Header, sizeof (Header));
 }
 
 static void
@@ -149,17 +151,18 @@ UsbHandleCommand (
 
   UsbReplyReset ();
   if (AsciiStrnCmp (Cmd, "oem log", 7) == 0) {
-    CHAR8 Hdr[16];
+    CHAR8 Hdr[64];
     UINTN Off = 0;
-    while (Off < mLogLen && mReplyLen + 256 < sizeof (mReply)) {
+    while (Off < mLogLen && mReplyLen + 64 + 256 < sizeof (mReply)) {
       UINTN Chunk = mLogLen - Off;
       if (Chunk > 200) {
         Chunk = 200;
         while (Chunk > 0 && mLog[Off + Chunk - 1] != '\n') Chunk--;
         if (Chunk == 0) Chunk = 200;
       }
-      AsciiSPrint (Hdr, sizeof (Hdr), "INFO%08x", (UINT32)Chunk);
-      UsbReplyData (Hdr, 12);
+      ZeroMem (Hdr, sizeof (Hdr));
+      AsciiSPrint (Hdr, 10, "INFO%08x", (UINT32)Chunk);
+      UsbReplyData (Hdr, 64);
       UsbReplyData (mLog + Off, Chunk);
       Off += Chunk;
     }
