@@ -274,6 +274,10 @@ UniXNUUsbStart (
   }
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mRx))) return;
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mTx))) return;
+  mConnected = TRUE;
+  /* Give the host time to SET_CONFIGURATION before the first OUT is submitted;
+   * the USB device protocol does not always deliver an initial state event. */
+  gBS->Stall (1000000);
   mReady = TRUE;
   UniXNULog ("usb: UEFI fastboot/log server started");
 }
