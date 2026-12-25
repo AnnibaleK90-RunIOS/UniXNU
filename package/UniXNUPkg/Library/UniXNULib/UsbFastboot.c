@@ -321,8 +321,12 @@ UniXNUUsbReadCrashRing (VOID)
   CRASH_HDR *h = (CRASH_HDR *)(UINTN)0xA3500000ULL;
   UINTN cap = 0x40000U - 64U;
   UniXNULog ("crash ring: magic=%08x flags=%x total=%llu", h->Magic, h->Flags, h->Total);
-  if (h->Magic != 0x554E5843U) return;
-  {
+  /* Tolerate corruption of the low magic byte while debugging the ring. */
+  if (h->Magic != 0x554E5843U && (h->Magic & 0xFFFFFF00U) != 0x554E5800U) {
+    UniXNULog ("crash ring: magic mismatch, raw=%08x", h->Magic);
+    return;
+  }
+  if (h->Total > 0 && h->Total <= 0x40000U * 16U) {
     UINT64 total = h->Total;
     UINTN count = total > 12000 ? 12000 : (UINTN)total;
     UINT64 first = total - count;
