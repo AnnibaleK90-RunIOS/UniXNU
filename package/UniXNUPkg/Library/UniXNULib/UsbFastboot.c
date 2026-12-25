@@ -51,7 +51,7 @@ static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c,
 
 static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
-static BOOLEAN mOutPending, mInPending, mReady;
+static BOOLEAN mOutPending, mInPending, mReady, mConnected;
 static UINT8 mReply[4096];
 static UINTN mReplyLen, mReplyOff;
 static CHAR8 mLog[16384];
@@ -207,8 +207,9 @@ UsbDrainEvents (
           UsbHandleCommand (mRx, (UINTN)Data.Transfer.BytesCompleted);
         }
       }
-    } else if (Event == 1) { /* device state */
-      if (Data.DeviceState == 1) { mOutPending = FALSE; mInPending = FALSE; }
+    } else if (Event == 1) { /* device state: 0 connected, 1 disconnected */
+      mConnected = (Data.DeviceState == 0);
+      if (!mConnected) { mOutPending = FALSE; mInPending = FALSE; }
     }
   }
 }
@@ -220,6 +221,9 @@ UniXNUUsbPoll (
 {
   if (!mReady) return;
   UsbDrainEvents ();
+  /* No endpoint transfer before the USB device protocol reports a connected state;
+   * sending earlier only fills the screen with "physical endpoint not configured". */
+  if (!mConnected) return;
   if (!mInPending && mReplyOff < mReplyLen) {
     UINTN Chunk = mReplyLen - mReplyOff;
     if (Chunk > 4096) Chunk = 4096;
