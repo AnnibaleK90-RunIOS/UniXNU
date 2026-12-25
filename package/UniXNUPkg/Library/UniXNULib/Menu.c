@@ -94,7 +94,6 @@ UniXNUMenuRun (
   EFI_EVENT      Timer;
   EFI_EVENT      Events[2];
   UINTN          EventCount;
-  UINTN          Signaled;
   EFI_INPUT_KEY  Key;
   UINTN          Selected;
   UINTN          Previous;
@@ -170,76 +169,80 @@ UniXNUMenuRun (
   UserActive      = FALSE;
   RotateAccum     = 0;
   LastShownSecond = -2;
-  for ( ; ;) {
-    INTN  Second = (RemainingMs < 0) ? -1 : (RemainingMs + 999) / 1000;
+  {
+    UINTN AccumMs = 0;
+    for ( ; ;) {
+      INTN  Second = (RemainingMs < 0) ? -1 : (RemainingMs + 999) / 1000;
 
-    if (Second != LastShownSecond) {
-      DrawCountdown (Ui, Config, RemainingMs, HasInput);
-      LastShownSecond = Second;
-    }
+      if (Second != LastShownSecond) {
+        DrawCountdown (Ui, Config, RemainingMs, HasInput);
+        LastShownSecond = Second;
+      }
 
-    Status = gBS->WaitForEvent (EventCount, Events, &Signaled);
-    if (EFI_ERROR (Status)) {
-      break;
-    }
-
-    Previous = Selected;
-    if (Signaled == 0) {
+      // USB fastboot must be serviced at low latency: the host sends the next
+      // command immediately after reading a reply and the gadget stalls an
+      // unarmed OUT endpoint.
       UniXNUUsbPoll ();
-      if (RemainingMs > 0) {
-        RemainingMs -= TICK_MS;
-        if (RemainingMs <= 0) {
-          UniXNULog ("menu: timeout, booting default %u", (UINT32)Config->DefaultIndex);
-          Selected = Config->DefaultIndex;
+      gBS->Stall (1000);
+
+      if (gST->ConIn != NULL && gBS->CheckEvent (gST->ConIn->WaitForKey) == EFI_SUCCESS) {
+        if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+          continue;
+        }
+        Previous = Selected;
+        if (!UserActive) {
+          UserActive  = TRUE;
+          RemainingMs = -1;
+          Selected    = Config->DefaultIndex;
+        }
+        if ((Key.ScanCode == SCAN_UP) || (Key.UnicodeChar == L'k')) {
+          Selected = (Selected + Count - 1) % Count;
+        } else if ((Key.ScanCode == SCAN_DOWN) || (Key.UnicodeChar == L'j')) {
+          Selected = (Selected + 1) % Count;
+        } else if (Key.ScanCode == SCAN_HOME) {
+          Selected = 0;
+        } else if (Key.ScanCode == SCAN_END) {
+          Selected = Count - 1;
+        } else if ((Key.UnicodeChar >= L'1') && (Key.UnicodeChar <= L'9') && ((UINTN)(Key.UnicodeChar - L'1') < Count)) {
+          Selected = Key.UnicodeChar - L'1';
+          UniXNULog ("menu: key %c, booting %u", Key.UnicodeChar, (UINT32)Selected);
+          break;
+        } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED) ||
+                   (Key.UnicodeChar == L' ') || (Key.ScanCode == SCAN_RIGHT) || (Key.ScanCode == SCAN_SUSPEND))
+        {
+          UniXNULog ("menu: enter, booting %u", (UINT32)Selected);
           break;
         }
-      }
-
-      if (!UserActive && (RotateMs > 0) && (Count > 1)) {
-        RotateAccum += TICK_MS;
-        if (RotateAccum >= RotateMs) {
-          RotateAccum = 0;
-          Selected    = (Selected + 1) % Count;
+        if (Selected != Previous) {
+          UniXNUUiDrawEntry (Ui, Config, Previous, FALSE);
+          UniXNUUiDrawEntry (Ui, Config, Selected, TRUE);
         }
-      }
-    } else {
-      if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
         continue;
       }
 
-      if (!UserActive) {
-        //
-        // The first key takes over: no more countdown or rotation, and the
-        // highlight returns to the default before the key applies.
-        //
-        UserActive  = TRUE;
-        RemainingMs = -1;
-        Selected    = Config->DefaultIndex;
+      if (++AccumMs >= TICK_MS) {
+        AccumMs = 0;
+        Previous = Selected;
+        if (RemainingMs > 0) {
+          RemainingMs -= TICK_MS;
+          if (RemainingMs <= 0) {
+            UniXNULog ("menu: timeout, booting default %u", (UINT32)Config->DefaultIndex);
+            Selected = Config->DefaultIndex;
+            break;
+          }
+        }
+        if (!UserActive && (RotateMs > 0) && (Count > 1)) {
+          RotateAccum += TICK_MS;
+          if (RotateAccum >= RotateMs) {
+            RotateAccum = 0;
+            Selected    = (Selected + 1) % Count;
+          }
+        }
+        if (Selected != Previous) {
+          UniXNUUiDrawEntry (Ui, Config, Previous, FALSE);
+          UniXNUUiDrawEntry (Ui, Config, Selected, TRUE);
+        }
       }
-
-      if ((Key.ScanCode == SCAN_UP) || (Key.UnicodeChar == L'k')) {
-        Selected = (Selected + Count - 1) % Count;
-      } else if ((Key.ScanCode == SCAN_DOWN) || (Key.UnicodeChar == L'j')) {
-        Selected = (Selected + 1) % Count;
-      } else if (Key.ScanCode == SCAN_HOME) {
-        Selected = 0;
-      } else if (Key.ScanCode == SCAN_END) {
-        Selected = Count - 1;
-      } else if ((Key.UnicodeChar >= L'1') && (Key.UnicodeChar <= L'9') && ((UINTN)(Key.UnicodeChar - L'1') < Count)) {
-        Selected = Key.UnicodeChar - L'1';
-        UniXNULog ("menu: key %c, booting %u", Key.UnicodeChar, (UINT32)Selected);
-        break;
-      } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED) ||
-                 (Key.UnicodeChar == L' ') || (Key.ScanCode == SCAN_RIGHT) || (Key.ScanCode == SCAN_SUSPEND))
-      {
-        UniXNULog ("menu: enter, booting %u", (UINT32)Selected);
-        break;
-      }
-    }
-
-    if (Selected != Previous) {
-      UniXNUUiDrawEntry (Ui, Config, Previous, FALSE);
-      UniXNUUiDrawEntry (Ui, Config, Selected, TRUE);
     }
   }
 
