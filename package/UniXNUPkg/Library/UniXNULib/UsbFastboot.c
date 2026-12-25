@@ -161,7 +161,7 @@ UsbHandleCommand (
         if (Chunk == 0) Chunk = 200;
       }
       ZeroMem (Hdr, sizeof (Hdr));
-      AsciiSPrint (Hdr, 10, "INFO%08x", (UINT32)Chunk);
+      AsciiSPrint (Hdr, sizeof (Hdr), "INFO%08x", (UINT32)Chunk);
       UsbReplyData (Hdr, 64);
       UsbReplyData (mLog + Off, Chunk);
       Off += Chunk;
