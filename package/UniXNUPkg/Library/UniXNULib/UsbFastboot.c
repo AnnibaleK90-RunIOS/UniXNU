@@ -102,8 +102,10 @@ UsbReplyText (
   IN CONST CHAR8  *Text
   )
 {
-  UINTN n = AsciiStrLen (Text);
-  if (mReplyLen + n > sizeof (mReply)) n = sizeof (mReply) - mReplyLen;
+  UINTN n;
+  if (mReplyLen >= sizeof (mReply)) return;
+  n = AsciiStrLen (Text);
+  if (n > sizeof (mReply) - mReplyLen) n = sizeof (mReply) - mReplyLen;
   CopyMem (mReply + mReplyLen, Text, n);
   mReplyLen += n;
 }
@@ -114,7 +116,8 @@ UsbReplyData (
   IN UINTN        Len
   )
 {
-  if (mReplyLen + Len > sizeof (mReply)) Len = sizeof (mReply) - mReplyLen;
+  if (mReplyLen >= sizeof (mReply)) return;
+  if (Len > sizeof (mReply) - mReplyLen) Len = sizeof (mReply) - mReplyLen;
   CopyMem (mReply + mReplyLen, Text, Len);
   mReplyLen += Len;
 }
@@ -134,7 +137,7 @@ UsbHandleCommand (
   if (AsciiStrnCmp (Cmd, "oem log", 7) == 0) {
     CHAR8 Hdr[16];
     UINTN Off = 0;
-    while (Off < mLogLen) {
+    while (Off < mLogLen && mReplyLen + 256 < sizeof (mReply)) {
       UINTN Chunk = mLogLen - Off;
       if (Chunk > 200) {
         Chunk = 200;
