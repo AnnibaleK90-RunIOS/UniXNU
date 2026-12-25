@@ -51,7 +51,7 @@ static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c,
 
 static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
-static BOOLEAN mOutPending, mInPending, mReady, mConnected;
+static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset;
 static UINT8 mReply[4096];
 static UINTN mReplyLen;
 static struct { UINTN Off, Len; } mSeg[96];
@@ -143,6 +143,57 @@ UsbReplyData (
   mReplyLen += Len;
 }
 
+/* PMK8550 SID 0 SDAM 0x7148 selects LK fastboot across the warm reset. */
+static BOOLEAN
+SpmiObsrvRead (UINTN Channel, UINT8 Reg, UINT8 *Buf, UINT32 Count)
+{
+  UINTN Base;
+  UINT32 Opc, Status, Data[2];
+  UINTN i;
+  if (Count == 0 || Count > 8) return FALSE;
+  Base = 0x0c440000ULL + 0x20ULL * Channel;
+  Opc = (Count > 4) ? 1U : 13U;
+  *(volatile UINT32 *)(Base + 0x00) = (Opc << 27) | (((UINT32)Reg & 0xffU) << 4) | (Count - 1U);
+  Status = 0;
+  for (i = 0; i < 4000; i++) {
+    Status = *(volatile UINT32 *)(Base + 0x08);
+    if (Status & 1U) break;
+  }
+  if (!(Status & 1U) || (Status & 0x0eU)) return FALSE;
+  Data[0] = *(volatile UINT32 *)(Base + 0x18);
+  Data[1] = (Count > 4) ? *(volatile UINT32 *)(Base + 0x1c) : 0;
+  for (i = 0; i < Count; i++) Buf[i] = (UINT8)(Data[i / 4] >> (8 * (i % 4)));
+  return TRUE;
+}
+
+static BOOLEAN
+UniXNUWriteFastbootReason (VOID)
+{
+  UINT32 Channels, n, Map, Status;
+  if (*(volatile UINT32 *)(0x0c400000ULL + 0x000) < 0x70000000U) return FALSE;
+  Channels = *(volatile UINT32 *)(0x0c400000ULL + 0x004) & 0x7ffU;
+  if (Channels == 0 || Channels > 1024) Channels = 1024;
+  for (n = 0; n < Channels; n++) {
+    UINT8 Orig = 0, Readback = 0;
+    UINTN WriteBase;
+    Map = *(volatile UINT32 *)(0x0c400000ULL + 0x2000ULL + 4ULL * n);
+    if (((Map >> 8) & 0xfffU) != 0x071U) continue;
+    if ((*(volatile UINT32 *)(0x0c400000ULL + 0x2d000ULL + 4ULL * n) & 0x7U) != 0) continue;
+    if (!SpmiObsrvRead (n, 0x48, &Orig, 1)) return FALSE;
+    WriteBase = 0x0c500000ULL + 0x1000ULL * n;
+    *(volatile UINT32 *)(WriteBase + 0x10) = (UINT32)((Orig & 1U) | 4U);
+    *(volatile UINT32 *)(WriteBase + 0x00) = 0x48U << 4;
+    Status = 0;
+    for (UINTN i = 0; i < 4000; i++) {
+      Status = *(volatile UINT32 *)(WriteBase + 0x08);
+      if (Status & 1U) break;
+    }
+    if (!(Status & 1U) || (Status & 0x0eU)) return FALSE;
+    return SpmiObsrvRead (n, 0x48, &Readback, 1) && Readback == (UINT8)((Orig & 1U) | 4U);
+  }
+  return FALSE;
+}
+
 static VOID
 UsbHandleCommand (
   IN UINT8  *Buf,
@@ -182,9 +233,13 @@ UsbHandleCommand (
     else if (AsciiStrCmp (Var, "version-baseband") == 0) UsbReplyText ("OKAY");
     else UsbReplyText ("OKAY");
   } else if (AsciiStrCmp (Cmd, "reboot-bootloader") == 0 || AsciiStrCmp (Cmd, "reboot-fastboot") == 0) {
-    UsbReplyText ("OKAY");
-    /* Reset after the reply is sent; the board backend can add the SPMI reason later. */
-    gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+    if (!UniXNUWriteFastbootReason ()) {
+      UsbReplyText ("FAILfastboot reason write failed");
+    } else {
+      UsbReplyText ("OKAY");
+      /* Reset only after the OKAY packet has actually been read by the host. */
+      mPendingReset = TRUE;
+    }
   } else if (AsciiStrnCmp (Cmd, "download:", 9) == 0) {
     UsbReplyText ("FAILdownload not supported in UEFI server");
   } else {
@@ -244,6 +299,9 @@ UniXNUUsbPoll (
    * may send the next fastboot command as soon as it has read the reply. */
   if (!mOutPending) {
     if (!EFI_ERROR (mUsb->Send (USB_EP_OUT, 64, mRx))) mOutPending = TRUE;
+  }
+  if (mPendingReset && !mInPending && mSegIndex >= mSegCount) {
+    gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
   }
 }
 
