@@ -301,7 +301,13 @@ UniXNUUsbPoll (
     if (!EFI_ERROR (mUsb->Send (USB_EP_OUT, 64, mRx))) mOutPending = TRUE;
   }
   if (mPendingReset && !mInPending && mSegIndex >= mSegCount) {
-    gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+    /* The generic UEFI ResetSystem path asks for a GPIO protocol that is not present
+     * on this platform; go straight to PSCI SYSTEM_RESET (SMC on annibale). */
+    register UINT64 x0 __asm__ ("x0") = 0x84000009ULL; /* PSCI_SYSTEM_RESET */
+    __asm__ volatile ("smc #0" : "+r" (x0)
+                      : : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+                          "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+    for (;;) { __asm__ volatile ("wfi"); }
   }
 }
 
