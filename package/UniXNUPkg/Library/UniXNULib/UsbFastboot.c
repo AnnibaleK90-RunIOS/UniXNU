@@ -226,7 +226,9 @@ UniXNUUsbPoll (
       mReplyOff += Chunk;
     }
   }
-  if (!mInPending && mReplyOff >= mReplyLen && !mOutPending) {
+  /* Keep the OUT request armed even while an IN reply is in flight: the host
+   * may send the next fastboot command as soon as it has read the reply. */
+  if (!mOutPending) {
     if (!EFI_ERROR (mUsb->Send (USB_EP_OUT, 64, mRx))) mOutPending = TRUE;
   }
 }
