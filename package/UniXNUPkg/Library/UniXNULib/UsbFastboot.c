@@ -318,7 +318,7 @@ UniXNUUsbReadCrashRing (VOID)
     volatile UINT32 Magic, Version, Flags, WritePos;
     volatile UINT64 Total, PanicCaller, Reserved;
   } CRASH_HDR;
-  CRASH_HDR *h = (CRASH_HDR *)(UINTN)0xFF000000ULL;
+  CRASH_HDR *h = (CRASH_HDR *)(UINTN)0x180000000ULL;
   UINTN cap = 0x40000U - 64U;
   UniXNULog ("crash ring: magic=%08x flags=%x total=%llu", h->Magic, h->Flags, h->Total);
   if (h->Magic != 0x554E5843U) return;
