@@ -53,7 +53,9 @@ static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
 static BOOLEAN mOutPending, mInPending, mReady, mConnected;
 static UINT8 mReply[4096];
-static UINTN mReplyLen, mReplyOff;
+static UINTN mReplyLen;
+static struct { UINTN Off, Len; } mSeg[96];
+static UINTN mSegCount, mSegIndex;
 static CHAR8 mLog[16384];
 static UINTN mLogLen;
 
@@ -108,7 +110,8 @@ static void
 UsbReplyReset (VOID)
 {
   mReplyLen = 0;
-  mReplyOff = 0;
+  mSegCount = 0;
+  mSegIndex = 0;
 }
 
 static void UsbReplyData (IN CONST CHAR8 *Text, IN UINTN Len);
@@ -134,7 +137,9 @@ UsbReplyData (
 {
   if (mReplyLen >= sizeof (mReply)) return;
   if (Len > sizeof (mReply) - mReplyLen) Len = sizeof (mReply) - mReplyLen;
+  if (Len == 0) return;
   CopyMem (mReply + mReplyLen, Text, Len);
+  if (mSegCount < 96) { mSeg[mSegCount].Off = mReplyLen; mSeg[mSegCount].Len = Len; mSegCount++; }
   mReplyLen += Len;
 }
 
@@ -224,13 +229,13 @@ UniXNUUsbPoll (
   /* No endpoint transfer before the USB device protocol reports a connected state;
    * sending earlier only fills the screen with "physical endpoint not configured". */
   if (!mConnected) return;
-  if (!mInPending && mReplyOff < mReplyLen) {
-    UINTN Chunk = mReplyLen - mReplyOff;
+  if (!mInPending && mSegIndex < mSegCount) {
+    UINTN Chunk = mSeg[mSegIndex].Len;
     if (Chunk > 4096) Chunk = 4096;
-    CopyMem (mTx, mReply + mReplyOff, Chunk);
+    CopyMem (mTx, mReply + mSeg[mSegIndex].Off, Chunk);
     if (!EFI_ERROR (mUsb->Send (USB_EP_IN, Chunk, mTx))) {
       mInPending = TRUE;
-      mReplyOff += Chunk;
+      mSegIndex++;
     }
   }
   /* Keep the OUT request armed even while an IN reply is in flight: the host
