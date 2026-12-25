@@ -58,11 +58,25 @@ static CHAR8 mLog[16384];
 static UINTN mLogLen;
 
 static const UINT8 mDevDesc[18] = { 18, 1, 0x10, 0x02, 0, 0, 0, 64, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
+static const UINT8 mSSDevDesc[18] = { 18, 1, 0x00, 0x03, 0, 0, 0, 9, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
 static const UINT8 mCfgDesc[32] = {
-  9, 2, 32, 0, 1, 1, 0, 0x80, 0x32,
+  9, 2, 32, 0, 1, 1, 0, 0x80, 0x50,
   9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 4,
-  7, 5, USB_EP_IN, 2, 0x00, 0x00, 0,
-  7, 5, USB_EP_OUT, 2, 0x00, 0x00, 0,
+  7, 5, USB_EP_IN, 2, 0x00, 0x02, 0,
+  7, 5, USB_EP_OUT, 2, 0x00, 0x02, 0,
+};
+static const UINT8 mSSCfgDesc[44] = {
+  9, 2, 44, 0, 1, 1, 0, 0x80, 0x10,
+  9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 4,
+  7, 5, USB_EP_IN, 2, 0x00, 0x04, 0,   6, 0x30, 4, 0, 0, 0,
+  7, 5, USB_EP_OUT, 2, 0x00, 0x04, 0,  6, 0x30, 4, 0, 0, 0,
+};
+static const UINT8 mQualifier[10] = { 10, 6, 0x00, 0x02, 0xff, 0xff, 0xff, 64, 1, 0 };
+static const UINT8 mBos[42] = {
+  5, 0x0f, 42, 0, 3,
+  7, 0x10, 0x02, 0x06, 0, 0, 0,
+  10, 0x10, 0x03, 0x00, 0x0e, 0x00, 0x01, 0x07, 0x65, 0x00,
+  20, 0x10, 0x0a, 0x00, 0x01, 0, 0, 0, 0x00, 0x11, 0, 0, 0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
 };
 static const UINT8 mStr0[4] = { 4, 3, 0x09, 0x04 };
 static const UINT8 mStrMfr[10] = { 10, 3, 'U',0,'n',0,'i',0 };
@@ -225,6 +239,7 @@ UniXNUUsbStart (
   EFI_EVENT InitEvent;
   QCOM_USB_DESC_SET Set;
   const VOID *Cfg = mCfgDesc;
+  const VOID *SSCfg = mSSCfgDesc;
   static const VOID *Strings[5] = { mStr0, mStrMfr, mStrProd, mStrSer, mStrIface };
   if (mReady) return;
   if (EFI_ERROR (gBS->LocateProtocol (&mUsbGuid, NULL, (VOID **)&mUsb))) { mUsb = NULL; return; }
@@ -235,11 +250,19 @@ UniXNUUsbStart (
   ZeroMem (&Set, sizeof (Set));
   Set.DeviceDescriptor = mDevDesc;
   Set.Descriptors = &Cfg;
-  Set.SSDeviceDescriptor = mDevDesc;
-  Set.SSDescriptors = &Cfg;
+  Set.SSDeviceDescriptor = mSSDevDesc;
+  Set.SSDescriptors = &SSCfg;
+  Set.DeviceQualifier = mQualifier;
+  Set.Bos = mBos;
   Set.StringCount = 5;
   Set.Strings = Strings;
-  if (EFI_ERROR (mUsb->StartEx (&Set))) return;
+  {
+    EFI_STATUS Status = mUsb->StartEx (&Set);
+    if (EFI_ERROR (Status)) {
+      UniXNULog ("usb: StartEx failed %lx", (UINTN)Status);
+      return;
+    }
+  }
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mRx))) return;
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mTx))) return;
   mReady = TRUE;
