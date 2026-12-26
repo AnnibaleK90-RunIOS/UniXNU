@@ -52,9 +52,9 @@ static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c,
 static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
 static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset, mCrashPending;
-static UINT8 mReply[4096];
+static UINT8 mReply[32768];
 static UINTN mReplyLen;
-static struct { UINTN Off, Len; } mSeg[96];
+static struct { UINTN Off, Len; } mSeg[512];
 static UINTN mSegCount, mSegIndex;
 static CHAR8 mLog[16384];
 static UINTN mLogLen;
@@ -139,7 +139,7 @@ UsbReplyData (
   if (Len > sizeof (mReply) - mReplyLen) Len = sizeof (mReply) - mReplyLen;
   if (Len == 0) return;
   CopyMem (mReply + mReplyLen, Text, Len);
-  if (mSegCount < 96) { mSeg[mSegCount].Off = mReplyLen; mSeg[mSegCount].Len = Len; mSegCount++; }
+  if (mSegCount < 512) { mSeg[mSegCount].Off = mReplyLen; mSeg[mSegCount].Len = Len; mSegCount++; }
   mReplyLen += Len;
 }
 
@@ -211,7 +211,7 @@ UsbHandleCommand (
     UINTN Off = 0;
     /* USB fastboot carries INFO text inline in the 64-byte status packet (up to 60
      * characters per packet); there is no separate length/data stage. */
-    while (Off < mLogLen && mReplyLen + 64 < sizeof (mReply)) {
+    while (Off < mLogLen && mReplyLen + 64 < sizeof (mReply) && mSegCount + 1 < 512) {
       UINTN Chunk = mLogLen - Off;
       if (Chunk > 60) {
         Chunk = 60;
