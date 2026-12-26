@@ -331,6 +331,16 @@ UniXNUUsbReadCrashRing (VOID)
       volatile CHAR8 Message[512];
     } PANIC_RECORD;
     PANIC_RECORD *r = (PANIC_RECORD *)(UINTN)(0xA3500000ULL + 0x3F000ULL);
+    {
+      CHAR8 RawMsg[65];
+      UINTN RawLen = r->Length < 64U ? r->Length : 64U;
+      for (UINTN i = 0; i < RawLen; i++) {
+        CHAR8 c = (CHAR8)r->Message[i];
+        RawMsg[i] = (c >= 0x20 && c < 0x7f) ? c : '.';
+      }
+      RawMsg[RawLen] = 0;
+      UniXNULog ("panic record raw: magic=%08x len=%u caller=%llx msg=%a", r->Magic, (UINT32)r->Length, r->Caller, RawMsg);
+    }
     BOOLEAN plausible = (r->Length > 8U) && (r->Length < sizeof (r->Message)) &&
                         ((AsciiStrnCmp ((CONST CHAR8 *)r->Message, "fileset:", 8) == 0) ||
                          (AsciiStrnCmp ((CONST CHAR8 *)r->Message, "watchdog:", 9) == 0) ||
