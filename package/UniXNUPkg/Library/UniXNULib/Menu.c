@@ -186,6 +186,11 @@ UniXNUMenuRun (
       // command immediately after reading a reply and the gadget stalls an
       // unarmed OUT endpoint.
       UniXNUUsbPoll ();
+      if (UniXNUUsbBootRequested ()) {
+        Selected = Config->DefaultIndex;
+        UniXNULog ("menu: host requested boot %u", (UINT32)Selected);
+        break;
+      }
       gBS->Stall (1000);
 
       if (gST->ConIn != NULL && gBS->CheckEvent (gST->ConIn->WaitForKey) == EFI_SUCCESS) {

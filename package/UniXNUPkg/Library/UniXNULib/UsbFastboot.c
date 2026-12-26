@@ -51,7 +51,7 @@ static EFI_GUID mUsbInitGuid = { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c,
 
 static QCOM_USB_PROTOCOL *mUsb;
 static UINT8 *mRx, *mTx;
-static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset, mCrashPending;
+static BOOLEAN mOutPending, mInPending, mReady, mConnected, mPendingReset, mCrashPending, mBootRequested;
 static UINT8 mReply[32768];
 static UINTN mReplyLen;
 static struct { UINTN Off, Len; } mSeg[512];
@@ -232,6 +232,9 @@ UsbHandleCommand (
     else if (AsciiStrCmp (Var, "serialno") == 0) UsbReplyText ("OKAY35a6698b");
     else if (AsciiStrCmp (Var, "version-baseband") == 0) UsbReplyText ("OKAY");
     else UsbReplyText ("OKAY");
+  } else if (AsciiStrCmp (Cmd, "oem continue") == 0 || AsciiStrCmp (Cmd, "oem boot") == 0) {
+    mBootRequested = TRUE;
+    UsbReplyText ("OKAY");
   } else if (AsciiStrCmp (Cmd, "reboot-bootloader") == 0 || AsciiStrCmp (Cmd, "reboot-fastboot") == 0) {
     if (!UniXNUWriteFastbootReason ()) {
       UsbReplyText ("FAILfastboot reason write failed");
@@ -319,8 +322,26 @@ UniXNUUsbReadCrashRing (VOID)
     volatile UINT64 Total, PanicCaller, Reserved;
   } CRASH_HDR;
   CRASH_HDR *h = (CRASH_HDR *)(UINTN)0xA3500000ULL;
-  UINTN cap = 0x40000U - 64U;
+  UINTN cap = 0x3F000U - 64U;
   UniXNULog ("crash ring: magic=%08x flags=%x total=%llu", h->Magic, h->Flags, h->Total);
+  {
+    typedef struct {
+      volatile UINT32 Magic, Length;
+      volatile UINT64 Caller;
+      volatile CHAR8 Message[512];
+    } PANIC_RECORD;
+    PANIC_RECORD *r = (PANIC_RECORD *)(UINTN)(0xA3500000ULL + 0x3F000ULL);
+    if (r->Magic == 0x50414E43U) {
+      UINTN n = r->Length < sizeof (r->Message) ? r->Length : sizeof (r->Message) - 1;
+      CHAR8 line[64];
+      UINTN m = AsciiSPrint (line, sizeof (line), "---- kernel panic record (caller=%llx) ----\n", r->Caller);
+      UniXNUUsbLogAppend (line, m);
+      UniXNUUsbLogAppend ((CONST CHAR8 *)r->Message, n);
+      UniXNUUsbLogAppend ("\n---- end kernel panic record ----\n", 34);
+      mCrashPending = TRUE;
+      r->Magic = 0;
+    }
+  }
   /* Tolerate corruption of the low magic byte while debugging the ring. */
   if (h->Magic != 0x554E5843U && (h->Magic & 0xFFFFFF00U) != 0x554E5800U) {
     UniXNULog ("crash ring: magic mismatch, raw=%08x", h->Magic);
@@ -395,4 +416,10 @@ BOOLEAN
 UniXNUUsbCrashPending (VOID)
 {
   return mCrashPending;
+}
+
+BOOLEAN
+UniXNUUsbBootRequested (VOID)
+{
+  return mBootRequested;
 }
