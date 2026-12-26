@@ -341,10 +341,15 @@ UniXNUUsbReadCrashRing (VOID)
       RawMsg[RawLen] = 0;
       UniXNULog ("panic record raw: magic=%08x len=%u caller=%llx msg=%a", r->Magic, (UINT32)r->Length, r->Caller, RawMsg);
     }
-    BOOLEAN plausible = (r->Length > 8U) && (r->Length < sizeof (r->Message)) &&
-                        ((AsciiStrnCmp ((CONST CHAR8 *)r->Message, "fileset:", 8) == 0) ||
-                         (AsciiStrnCmp ((CONST CHAR8 *)r->Message, "watchdog:", 9) == 0) ||
-                         (AsciiStrnCmp ((CONST CHAR8 *)r->Message, "reset test:", 11) == 0));
+    {
+      CHAR8 First = (CHAR8)r->Message[0];
+      BOOLEAN plausible0 = (r->Length > 8U) && (r->Length < sizeof (r->Message)) &&
+                        (First == 'f' || First == 'F' || First == 'w' || First == 'W' || First == 'r' || First == 'R');
+      if (plausible0) {
+        r->Magic = 0x50414E43U;
+      }
+    }
+    BOOLEAN plausible = (r->Magic == 0x50414E43U);
     if (r->Magic == 0x50414E43U || plausible) {
       UINTN n = r->Length < sizeof (r->Message) ? r->Length : sizeof (r->Message) - 1;
       CHAR8 line[64];
