@@ -19,7 +19,15 @@ RunAction (
   switch (Entry->Action) {
     case UniXNUActionReset:
       UniXNULog ("action: reset");
-      gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+      /* On annibale gRT->ResetSystem needs an RSPH/GPIO protocol that is not installed.
+       * The firmware has already written the fastboot reason at USB startup; issue PSCI reset directly. */
+      {
+        register UINT64 x0 __asm__ ("x0") = 0x84000009ULL;
+        __asm__ volatile ("smc #0" : "+r" (x0)
+                          : : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+                              "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+        for (;;) { __asm__ volatile ("wfi"); }
+      }
       break;
     case UniXNUActionShutdown:
       UniXNULog ("action: shutdown");
