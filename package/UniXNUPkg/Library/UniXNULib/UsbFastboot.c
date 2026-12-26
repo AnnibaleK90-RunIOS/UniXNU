@@ -404,6 +404,8 @@ UniXNUUsbStart (
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mRx))) return;
   if (EFI_ERROR (mUsb->AllocateTransferBuffer (4096, (VOID **)&mTx))) return;
   mConnected = TRUE;
+  /* Make any kernel-initiated reset return to LK fastboot instead of Android. */
+  UniXNUWriteFastbootReason ();
   /* Give the host time to SET_CONFIGURATION before the first OUT is submitted;
    * the USB device protocol does not always deliver an initial state event. */
   gBS->Stall (1000000);
