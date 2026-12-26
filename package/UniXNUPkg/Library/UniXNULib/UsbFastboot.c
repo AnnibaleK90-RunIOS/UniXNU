@@ -331,7 +331,11 @@ UniXNUUsbReadCrashRing (VOID)
       volatile CHAR8 Message[512];
     } PANIC_RECORD;
     PANIC_RECORD *r = (PANIC_RECORD *)(UINTN)(0xA3500000ULL + 0x3F000ULL);
-    if (r->Magic == 0x50414E43U) {
+    BOOLEAN plausible = (r->Length > 8U) && (r->Length < sizeof (r->Message)) &&
+                        ((AsciiStrnCmp ((CONST CHAR8 *)r->Message, "fileset:", 8) == 0) ||
+                         (AsciiStrnCmp ((CONST CHAR8 *)r->Message, "watchdog:", 9) == 0) ||
+                         (AsciiStrnCmp ((CONST CHAR8 *)r->Message, "reset test:", 11) == 0));
+    if (r->Magic == 0x50414E43U || plausible) {
       UINTN n = r->Length < sizeof (r->Message) ? r->Length : sizeof (r->Message) - 1;
       CHAR8 line[64];
       UINTN m = AsciiSPrint (line, sizeof (line), "---- kernel panic record (caller=%llx) ----\n", r->Caller);
